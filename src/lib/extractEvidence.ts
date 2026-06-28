@@ -8,6 +8,10 @@ type PageEvidenceErrorCode =
   | 'invalid_url'
   | 'network_error'
 
+type ImageAttributeReader = {
+  attr: (name: string) => string | undefined
+}
+
 export class PageEvidenceError extends Error {
   status: number
   code: PageEvidenceErrorCode
@@ -42,6 +46,22 @@ const MAX_COLORS = 8
 const DEFAULT_BROWSERLESS_CONTENT_URL =
   'https://production-sfo.browserless.io/content'
 const BROWSERLESS_RENDER_TIMEOUT_MS = 30_000
+const MIN_AD_IMAGE_WIDTH = 240
+const MIN_AD_IMAGE_HEIGHT = 140
+const BAD_IMAGE_URL_PARTS = [
+  'avatar',
+  'badge',
+  'blank',
+  'favicon',
+  'icon',
+  'loader',
+  'loading',
+  'logo',
+  'pixel',
+  'placeholder',
+  'sprite',
+  'tracking',
+]
 
 export function isJsRenderedPage(html: string): boolean {
   const $ = cheerio.load(html)
@@ -313,7 +333,7 @@ function extractImages(
   const ogImage = getMeta($, 'og:image')
   const absoluteOgImage = toAbsoluteUrl(ogImage ?? undefined, baseUrl)
 
-  if (absoluteOgImage) {
+  if (absoluteOgImage && isLikelyAdImageUrl(absoluteOgImage)) {
     images.push({
       url: absoluteOgImage,
       alt: null,
@@ -321,40 +341,93 @@ function extractImages(
     })
   }
 
-  $("link[rel~='icon'], link[rel='apple-touch-icon']").each((_, el) => {
-    const absolute = toAbsoluteUrl($(el).attr('href'), baseUrl)
-
-    if (absolute) {
-      images.push({
-        url: absolute,
-        alt: null,
-        source: 'icon',
-      })
-    }
-  })
-
   $('img').each((_, el) => {
+    const image = $(el)
     const src =
-      $(el).attr('src') ??
-      $(el).attr('data-src') ??
-      firstSrcFromSrcset($(el).attr('srcset'))
+      bestSrcFromSrcset(image.attr('srcset') ?? image.attr('data-srcset')) ??
+      image.attr('data-src') ??
+      image.attr('data-lazy-src') ??
+      image.attr('data-original') ??
+      image.attr('src')
 
     const absolute = toAbsoluteUrl(src, baseUrl)
-    if (!absolute || absolute.startsWith('data:')) return
+    if (!absolute || !isLikelyAdImageUrl(absolute)) return
+
+    const width = readNumericAttr(image, 'width')
+    const height = readNumericAttr(image, 'height')
+    if (!hasUsefulAdImageSize(width, height)) return
 
     images.push({
       url: absolute,
-      alt: cleanText($(el).attr('alt') ?? '') || null,
+      alt: cleanText(image.attr('alt') ?? '') || null,
       source: 'img',
+      width,
+      height,
     })
   })
 
   return dedupeBy(images, (image) => image.url)
 }
 
-function firstSrcFromSrcset(srcset: string | undefined): string | undefined {
+function bestSrcFromSrcset(srcset: string | undefined): string | undefined {
   if (!srcset) return undefined
-  return srcset.split(',')[0]?.trim().split(/\s+/)[0]
+
+  let bestCandidate: { src: string; score: number } | null = null
+
+  for (const candidate of srcset.split(',')) {
+    const [src, descriptor] = candidate.trim().split(/\s+/)
+    if (!src) continue
+
+    const score = descriptor ? Number.parseFloat(descriptor) : 1
+    if (!bestCandidate || score > bestCandidate.score) {
+      bestCandidate = { src, score }
+    }
+  }
+
+  return bestCandidate?.src
+}
+
+function readNumericAttr(image: ImageAttributeReader, name: string) {
+  const value = image.attr(name)
+  if (!value) return undefined
+
+  const parsed = Number.parseInt(value, 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+}
+
+function hasUsefulAdImageSize(
+  width: number | undefined,
+  height: number | undefined,
+): boolean {
+  if (width !== undefined && width < MIN_AD_IMAGE_WIDTH) return false
+  if (height !== undefined && height < MIN_AD_IMAGE_HEIGHT) return false
+
+  if (width !== undefined && height !== undefined) {
+    const aspectRatio = width / height
+    return aspectRatio >= 0.35 && aspectRatio <= 4.5
+  }
+
+  return true
+}
+
+function isLikelyAdImageUrl(url: string): boolean {
+  if (url.startsWith('data:')) return false
+
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+
+  const pathname = parsed.pathname.toLowerCase()
+  if (/\.(svg|ico)(?:$|\?)/.test(pathname)) return false
+
+  const searchable = decodeURIComponent(
+    `${parsed.hostname}${parsed.pathname}`,
+  ).toLowerCase()
+
+  return !BAD_IMAGE_URL_PARTS.some((part) => searchable.includes(part))
 }
 
 function extractColors(html: string): Array<string> {

@@ -11,5 +11,7 @@ export type PageEvidence = {
     url: string
     alt: string | null
     source: 'og' | 'img' | 'icon'
+    width?: number
+    height?: number
   }>
 }

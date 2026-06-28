@@ -52,7 +52,7 @@ export const Route = createFileRoute('/api/chat')({
 
           throw error
         }
-        console.log(JSON.stringify(pageEvidence, null, 2))
+
         const brandProfile = await extractBrandProfile(pageEvidence)
 
         try {

@@ -2,18 +2,9 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Ad } from '#/types/Ads'
 import { checkUrlReachable, createAds } from '#/lib/adClient'
-import { Input } from './ui/input'
-import { Button } from './ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from './ui/card'
-import { EditableAdTextarea } from './EditableAdTextarea'
 import type { EditableAdField } from './EditableAdTextarea'
+import { AdCard } from './AdCard'
+import { UrlSubmitForm } from './UrlSubmitForm'
 
 export function Chat() {
   const [url, setUrl] = useState('')
@@ -21,6 +12,9 @@ export function Chat() {
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
+  const [regeneratingAdIndex, setRegeneratingAdIndex] = useState<number | null>(
+    null,
+  )
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -51,11 +45,30 @@ export function Chat() {
     }
   }
 
-  const handleRegenerate = async () => {
-    setStatus('Regenerating ads...')
-    console.log('regenerating ads for url', url)
-    setAds(await createAds(url))
-    setStatus(null)
+  const handleRegenerateAd = async (adIndex: number) => {
+    if (isLoading || regeneratingAdIndex !== null) return
+
+    setError(null)
+    setRegeneratingAdIndex(adIndex)
+
+    try {
+      const regeneratedAds = await createAds(url)
+      const replacementAd = regeneratedAds[adIndex] ?? regeneratedAds[0]
+
+      setAds((currentAds) =>
+        currentAds.map((ad, index) =>
+          index === adIndex ? replacementAd : ad,
+        ),
+      )
+    } catch (caughtError) {
+      setError(
+        caughtError instanceof Error
+          ? caughtError.message
+          : 'Could not regenerate this ad.',
+      )
+    } finally {
+      setRegeneratingAdIndex(null)
+    }
   }
 
   const handleInputChange = (
@@ -70,27 +83,26 @@ export function Chat() {
     )
   }
 
+  const handleImageChange = (adIndex: number, imageUrl: string) => {
+    setError(null)
+    setAds((currentAds) =>
+      currentAds.map((ad, index) =>
+        index === adIndex ? { ...ad, selectedImageUrl: imageUrl } : ad,
+      ),
+    )
+  }
+
   return (
     <div className="flex flex-col h-screen gap-4">
       <h1 className="text-4xl font-bold mt-4 self-center">
         Enter your brand URL to create an ad!
       </h1>
-      {/* Input and submit button */}
-      <form onSubmit={handleSubmit} className="p-4 border-t">
-        <div className="flex gap-2">
-          <Input
-            value={url}
-            onChange={(e) => {
-              setUrl(e.target.value)
-            }}
-            placeholder="https://www.example.com"
-            disabled={isLoading}
-          />
-          <Button type="submit" disabled={!url.trim() || isLoading}>
-            {isLoading ? 'Creating...' : 'Create Ad'}
-          </Button>
-        </div>
-      </form>
+      <UrlSubmitForm
+        url={url}
+        isLoading={isLoading}
+        onUrlChange={setUrl}
+        onSubmit={handleSubmit}
+      />
       {/* Error */}
       {error && (
         <p role="alert" className="px-4 text-red-600">
@@ -107,90 +119,25 @@ export function Chat() {
 
         {ads.length > 0 && (
           <p className="w-full text-sm text-muted-foreground">
-            Tip: click any text in a card to edit it.
+            Tip: click any text to edit it, or change the image on each card.
           </p>
         )}
 
         <div className="grid w-full gap-4 md:grid-cols-3">
           {ads.map((ad, index) => (
-            <Card
-              key={`${ad.headline}-${index}`}
-              className="h-full overflow-hidden"
-            >
-              {ad.selectedImageUrl && (
-                <img
-                  src={ad.selectedImageUrl}
-                  alt=""
-                  className="h-40 w-full object-cover"
-                />
-              )}
-              <CardHeader>
-                <CardDescription>
-                  <EditableAdTextarea
-                    label="Creative idea"
-                    field="creativeIdea"
-                    adIndex={index}
-                    value={ad.creativeIdea}
-                    rows={2}
-                    className="text-sm text-muted-foreground"
-                    onChange={handleInputChange}
-                  />
-                </CardDescription>
-                <CardTitle>
-                  <EditableAdTextarea
-                    label="Headline"
-                    field="headline"
-                    adIndex={index}
-                    value={ad.headline}
-                    rows={2}
-                    className="text-xl font-semibold leading-snug"
-                    onChange={handleInputChange}
-                  />
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="flex-1 space-y-2">
-                <EditableAdTextarea
-                  label="Primary text"
-                  field="primaryText"
-                  adIndex={index}
-                  value={ad.primaryText}
-                  rows={4}
-                  onChange={handleInputChange}
-                />
-                <EditableAdTextarea
-                  label="Description"
-                  field="description"
-                  adIndex={index}
-                  value={ad.description}
-                  rows={3}
-                  className="text-sm text-muted-foreground"
-                  onChange={handleInputChange}
-                />
-              </CardContent>
-              <CardFooter>
-                <EditableAdTextarea
-                  label="CTA button"
-                  field="cta"
-                  adIndex={index}
-                  value={ad.cta}
-                  rows={1}
-                  className="min-h-9 w-auto resize-none rounded bg-blue-600 px-3 py-1 text-center text-sm font-medium text-white hover:bg-blue-700 focus-visible:bg-blue-700"
-                  onChange={handleInputChange}
-                />
-              </CardFooter>
-            </Card>
+            <AdCard
+              key={index}
+              ad={ad}
+              adIndex={index}
+              onTextChange={handleInputChange}
+              onImageChange={handleImageChange}
+              onImageError={setError}
+              onRegenerate={handleRegenerateAd}
+              isRegenerating={regeneratingAdIndex === index}
+              isRegenerateDisabled={isLoading || regeneratingAdIndex !== null}
+            />
           ))}
         </div>
-        {/* Regenerate ads button */}
-        {ads.length > 0 && (
-          <Button
-            onClick={handleRegenerate}
-            disabled={isLoading}
-            className="mt-4"
-          >
-            {isLoading ? 'Regenerating...' : 'Regenerate Ads'}
-          </Button>
-        )}
       </div>
     </div>
   )
